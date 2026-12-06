@@ -1,17 +1,27 @@
 import * as Tone from 'tone';
+import { pedalStrokesCrossed } from './pedal';
 
 /**
- * Procedural audio via Tone.js (free, no samples): engine hum whose pitch
- * follows speed, pickup/coin blips, crash thud, bell ring, UI clicks.
+ * Procedural audio via Tone.js (free, no samples): bicycle pedal/chain
+ * ticks synced to the driver's crank, a soft rolling whir that follows
+ * speed, pickup/coin blips, crash thud, bell ring, UI clicks.
+ * A becak is human-powered, so there is deliberately NO motor hum:
+ * no sawtooth oscillator, no low engine drone. Boost just means
+ * pedalling harder and faster, never a motor rev.
  * Everything is guarded — audio never throws, and it only starts from a
  * user gesture (Enter / click / keydown).
  */
 export class AudioSystem {
   private ready = false;
   private starting = false;
-  private engineOsc: Tone.Oscillator | null = null;
-  private engineFilter: Tone.Filter | null = null;
-  private engineGain: Tone.Gain | null = null;
+  private whirNoise: Tone.Noise | null = null;
+  private whirFilter: Tone.Filter | null = null;
+  private whirGain: Tone.Gain | null = null;
+  private tick: Tone.NoiseSynth | null = null;
+  private tickFilter: Tone.Filter | null = null;
+  private lastPedalPhase: number | null = null;
+  private fallbackPhase = 0;
+  private lastTickAt = 0;
   private blip: Tone.Synth | null = null;
   private coin: Tone.Synth | null = null;
   private thud: Tone.NoiseSynth | null = null;
@@ -32,12 +42,22 @@ export class AudioSystem {
     this.starting = true;
     try {
       await Tone.start();
-      this.engineOsc = new Tone.Oscillator(55, 'sawtooth').start();
-      this.engineFilter = new Tone.Filter(320, 'lowpass');
-      this.engineGain = new Tone.Gain(0.0);
-      this.engineOsc.connect(this.engineFilter);
-      this.engineFilter.connect(this.engineGain);
-      this.engineGain.toDestination();
+      // Rolling whir: looped white noise through a bandpass, gain at 0
+      // until the becak moves. Band-passed noise has no pitched
+      // component, so it can never read as a motor drone.
+      this.whirNoise = new Tone.Noise('white').start();
+      this.whirNoise.volume.value = -14;
+      this.whirFilter = new Tone.Filter(700, 'bandpass');
+      this.whirGain = new Tone.Gain(0.0);
+      this.whirNoise.connect(this.whirFilter);
+      this.whirFilter.connect(this.whirGain);
+      this.whirGain.toDestination();
+      // Pedal tick: one short filtered noise click per pedal stroke.
+      this.tick = new Tone.NoiseSynth({ noise: { type: 'white' }, envelope: { attack: 0.001, decay: 0.05, sustain: 0 } });
+      this.tick.volume.value = -20;
+      this.tickFilter = new Tone.Filter(2100, 'bandpass');
+      this.tick.connect(this.tickFilter);
+      this.tickFilter.toDestination();
       this.blip = new Tone.Synth({ oscillator: { type: 'triangle' }, envelope: { attack: 0.005, decay: 0.15, sustain: 0, release: 0.1 } }).toDestination();
       this.blip.volume.value = -14;
       this.coin = new Tone.Synth({ oscillator: { type: 'sine' }, envelope: { attack: 0.005, decay: 0.25, sustain: 0, release: 0.15 } }).toDestination();
@@ -54,17 +74,56 @@ export class AudioSystem {
     }
   }
 
-  /** Engine hum follows speed 0..1 and boost. Call every frame. */
-  setEngine(speedNorm: number, boosting: boolean): void {
-    if (!this.ready || !this.engineOsc || !this.engineFilter || !this.engineGain) return;
+  /**
+   * Bicycle pedalling follows speed 0..1 and boost. Call every frame.
+   * pedalPhase is the driver's crank angle (Becak.pedalPhase) — ticks land
+   * exactly on the visible pedal strokes. When omitted, cadence is
+   * derived from speedNorm instead.
+   */
+  setEngine(speedNorm: number, boosting: boolean, pedalPhase?: number): void {
+    if (!this.ready || !this.whirGain || !this.whirFilter || !this.tick || !this.tickFilter) return;
     try {
-      const f = 48 + speedNorm * 130 + (boosting ? 40 : 0);
-      this.engineOsc.frequency.rampTo(f, 0.08);
-      this.engineFilter.frequency.rampTo(280 + speedNorm * 900, 0.1);
-      this.engineGain.gain.rampTo(speedNorm > 0.02 ? 0.05 + speedNorm * 0.05 : 0.0, 0.1);
+      const moving = speedNorm > 0.03;
+      // Rolling whir: quiet, brighter + louder with speed.
+      this.whirGain.gain.rampTo(moving ? (0.008 + speedNorm * 0.016) * (boosting ? 1.5 : 1) : 0, 0.15);
+      this.whirFilter.frequency.rampTo(500 + speedNorm * 1300 + (boosting ? 300 : 0), 0.2);
+
+      // One soft chain click per pedal stroke. Track the crank every
+      // frame so a standstill never banks up a burst of ticks.
+      const phase = pedalPhase !== undefined ? pedalPhase : this.advanceFallbackPhase(speedNorm);
+      let strokes = 0;
+      if (this.lastPedalPhase === null) {
+        this.lastPedalPhase = phase;
+      } else {
+        strokes = Math.min(pedalStrokesCrossed(this.lastPedalPhase, phase), 2);
+        this.lastPedalPhase = phase;
+      }
+      if (moving && strokes > 0) {
+        this.tick.volume.value = boosting ? -17 : -20;
+        for (let i = 0; i < strokes; i++) this.pedalTick();
+      }
     } catch {
       /* audio is best-effort */
     }
+  }
+
+  /** Fallback crank when the caller passes no pedalPhase: ~3 strokes/s at top speed. */
+  private advanceFallbackPhase(speedNorm: number): number {
+    const now = performance.now();
+    if (this.lastTickAt > 0) {
+      const dt = Math.min((now - this.lastTickAt) / 1000, 0.25);
+      this.fallbackPhase += dt * speedNorm * 3.0 * Math.PI;
+    }
+    this.lastTickAt = now;
+    return this.fallbackPhase;
+  }
+
+  private pedalTick(): void {
+    try {
+      // Vary the click's brightness a little so it never sounds metronomic.
+      this.tickFilter?.frequency.rampTo(1800 + Math.random() * 900, 0.01);
+      this.tick?.triggerAttackRelease('32n');
+    } catch { /* noop */ }
   }
 
   pickup(index: number): void {
@@ -107,9 +166,11 @@ export class AudioSystem {
 
   dispose(): void {
     try {
-      this.engineOsc?.stop().dispose();
-      this.engineFilter?.dispose();
-      this.engineGain?.dispose();
+      this.whirNoise?.stop().dispose();
+      this.whirFilter?.dispose();
+      this.whirGain?.dispose();
+      this.tick?.dispose();
+      this.tickFilter?.dispose();
       this.blip?.dispose();
       this.coin?.dispose();
       this.thud?.dispose();

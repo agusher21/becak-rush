@@ -20,6 +20,7 @@ import {
   duskProgress,
   rainIntensity,
 } from '../src/game/scoring.ts';
+import { pedalStrokesCrossed } from '../src/systems/pedal.ts';
 
 test('combo multiplier caps at x2.0 (combo 10)', () => {
   assert.equal(comboMultiplier(0), 1);
@@ -35,6 +36,16 @@ test('fare: fast office delivery beats slow tourist delivery', () => {
   assert.equal(fareFor('office', 10, 0) % 5, 0, 'fare rounds to 5');
   const withCombo = fareFor('office', 10, 5);
   assert.ok(withCombo > fast, 'combo raises fare');
+});
+
+test('pedal strokes: one tick per half crank revolution', () => {
+  assert.equal(pedalStrokesCrossed(0, 0), 0);
+  assert.equal(pedalStrokesCrossed(0, Math.PI / 2), 0);
+  assert.equal(pedalStrokesCrossed(0, Math.PI), 1);
+  assert.equal(pedalStrokesCrossed(0, Math.PI * 2), 2);
+  assert.equal(pedalStrokesCrossed(Math.PI * 0.9, Math.PI * 1.1), 1);
+  assert.equal(pedalStrokesCrossed(0, -Math.PI), 1, 'reverse pedalling also strokes');
+  assert.equal(pedalStrokesCrossed(3.2, 3.4), 0, 'no boundary between 3.2 and 3.4');
 });
 
 test('fare respects patience: tourist tips less per second than office', () => {
