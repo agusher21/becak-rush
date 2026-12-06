@@ -18,6 +18,9 @@ export class Becak {
   private readonly torso: THREE.Group;
   private readonly headlamp: THREE.SpotLight;
   private readonly headlampMesh: THREE.Mesh;
+  private readonly coneMat: THREE.MeshBasicMaterial;
+  private readonly poolMat: THREE.MeshBasicMaterial;
+  private readonly brakeMat: THREE.MeshStandardMaterial;
   private readonly passengerFigure: THREE.Group;
   private readonly passengerTorsoMat: THREE.MeshStandardMaterial;
   private bobPhase = 0;
@@ -84,6 +87,29 @@ export class Becak {
     canopy.position.set(0, 1.32, -0.55);
     canopy.castShadow = true;
     this.group.add(canopy);
+    // ribs across the shell so the curve reads from every angle, not just head-on
+    const ribMat = new THREE.MeshStandardMaterial({ color: '#d9c49a', roughness: 0.8, side: THREE.DoubleSide });
+    const ribGeo = new THREE.TorusGeometry(0.76, 0.032, 8, 24, Math.PI);
+    for (const rz of [-1.0, -0.72, -0.38, -0.1]) {
+      const rib = new THREE.Mesh(ribGeo, ribMat);
+      rib.position.set(0, 1.32, rz);
+      this.group.add(rib);
+    }
+    // thicker edge trim along the front/back rims + side valance strips below the rim
+    const trimMat = new THREE.MeshStandardMaterial({ color: '#a8854f', roughness: 0.7, side: THREE.DoubleSide });
+    const trimGeo = new THREE.TorusGeometry(0.77, 0.05, 8, 24, Math.PI);
+    for (const tz of [-0.03, -1.07]) {
+      const trim = new THREE.Mesh(trimGeo, trimMat);
+      trim.position.set(0, 1.32, tz);
+      this.group.add(trim);
+    }
+    const valanceMat = new THREE.MeshStandardMaterial({ color: '#e2cda1', roughness: 0.85, side: THREE.DoubleSide });
+    const valanceGeo = new THREE.BoxGeometry(0.04, 0.2, 1.02);
+    for (const vx of [-0.75, 0.75]) {
+      const valance = new THREE.Mesh(valanceGeo, valanceMat);
+      valance.position.set(vx, 1.22, -0.55);
+      this.group.add(valance);
+    }
     const poleGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.85, 6);
     for (const [px, pz] of [[-0.55, -0.85], [0.55, -0.85]] as const) {
       const pole = new THREE.Mesh(poleGeo, chrome);
@@ -117,6 +143,28 @@ export class Becak {
     this.headlamp.position.set(0, 0.95, 0.98);
     this.headlamp.target.position.set(0, 0, 9);
     this.group.add(this.headlampMesh, this.headlamp, this.headlamp.target);
+    // headlamp beam cone + warm pool on the road ahead (opacity driven by setNight)
+    this.coneMat = new THREE.MeshBasicMaterial({
+      color: '#ffe9a0', transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.6, 7, 20, 1, true), this.coneMat);
+    cone.rotation.x = -Math.PI / 2; // apex at the lamp, opening forward
+    cone.position.set(0, 0.95, 4.48);
+    this.poolMat = new THREE.MeshBasicMaterial({
+      color: '#ffdf9e', transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(2.2, 20), this.poolMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(0, 0.03, 4.6);
+    pool.scale.set(1, 1.7, 1);
+    this.group.add(cone, pool);
+    // rear brake light on the backrest
+    this.brakeMat = new THREE.MeshStandardMaterial({ color: '#7a1010', emissive: '#ff2211', emissiveIntensity: 0.3 });
+    const brakeLight = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.05), this.brakeMat);
+    brakeLight.position.set(0, 0.95, -0.885);
+    this.group.add(brakeLight);
 
     // --- driver: torso group (bobs + leans), head, arms, IK legs ---
     this.torso = new THREE.Group();
@@ -211,6 +259,13 @@ export class Becak {
   setNight(night: number): void {
     this.headlamp.intensity = night * 35;
     (this.headlampMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.2 + night * 2.2;
+    this.coneMat.opacity = night * 0.1;
+    this.poolMat.opacity = night * 0.3;
+  }
+
+  /** Brake light: bright red while braking, dim idle glow otherwise. */
+  setBrake(braking: boolean): void {
+    this.brakeMat.emissiveIntensity = braking ? 2.8 : 0.3;
   }
 
   /** Advance pedalling + bob. Call every frame with current speed. */

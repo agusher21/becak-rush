@@ -10,6 +10,10 @@ page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(base, { waitUntil: 'load' });
 await page.waitForFunction(() => (window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0) > 5, null, { timeout: 120000 });
 await page.waitForTimeout(3000);
+// 5x game time per frame: SwiftShader runs ~0.5fps (slower under load),
+// so the 3.2s countdown alone would eat the drive poll below. Same hook
+// the playtests use; screenshots capture the same states.
+await page.evaluate(() => window.__becakDebug?.setTimeScale(5));
 await page.screenshot({ path: 'screenshots/score-menu.png' });
 await page.keyboard.press('Enter');
 await page.waitForFunction(() => window.__becakDebug?.state().phase === 'drive', null, { timeout: 180000 });

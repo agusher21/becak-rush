@@ -47,12 +47,31 @@ function groundTexture(): THREE.CanvasTexture {
       ctx.fillStyle = `rgba(255,255,255,${0.02 + Math.random() * 0.05})`;
       ctx.fillRect(Math.random() * s, Math.random() * s, 2, 2);
     }
-    // lane dashes along road centres (tile edges are road centres)
-    ctx.fillStyle = '#e8c15a';
-    ctx.fillRect(0, road / 4 - 3, s, 6);
-    ctx.fillRect(0, s - road / 4 - 3, s, 6);
-    ctx.fillRect(road / 4 - 3, 0, 6, s);
-    ctx.fillRect(s - road / 4 - 3, 0, 6, s);
+    // asphalt patch variation: darker/lighter blotches inside the road bands
+    for (let i = 0; i < 70; i++) {
+      const band = Math.floor(Math.random() * 4);
+      const w = 12 + Math.random() * 46;
+      const h = 8 + Math.random() * 26;
+      const light = Math.random() < 0.5;
+      ctx.fillStyle = light
+        ? `rgba(255,255,255,${0.03 + Math.random() * 0.05})`
+        : `rgba(0,0,0,${0.08 + Math.random() * 0.12})`;
+      let bx = 0;
+      let by = 0;
+      if (band === 0) { bx = Math.random() * s; by = Math.random() * (road / 2); }
+      else if (band === 1) { bx = Math.random() * s; by = s - road / 2 + Math.random() * (road / 2); }
+      else if (band === 2) { bx = Math.random() * (road / 2); by = Math.random() * s; }
+      else { bx = s - road / 2 + Math.random() * (road / 2); by = Math.random() * s; }
+      ctx.beginPath();
+      ctx.ellipse(bx, by, w / 2, h / 2, Math.random() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // lane lines along road centres (tile edges are road centres)
+    ctx.fillStyle = '#f2cd6b';
+    ctx.fillRect(0, road / 4 - 4, s, 8);
+    ctx.fillRect(0, s - road / 4 - 4, s, 8);
+    ctx.fillRect(road / 4 - 4, 0, 8, s);
+    ctx.fillRect(s - road / 4 - 4, 0, 8, s);
     // zebra crossing at the corner
     ctx.fillStyle = 'rgba(240,240,230,0.75)';
     for (let i = 0; i < 5; i++) {
@@ -70,12 +89,14 @@ function buildingTexture(rng: () => number): THREE.CanvasTexture {
     const base = ['#4a3b52', '#54422f', '#3d4a55', '#5a3a3a', '#414e42'][Math.floor(rng() * 5)];
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, s, s);
-    // lit windows — warm dusk glow
+    // lit windows — warm dusk glow, some floors dark, warm/cool mix
     for (let y = 16; y < s - 16; y += 28) {
+      if (rng() < 0.16) continue; // whole floor dark
       for (let x = 14; x < s - 14; x += 26) {
-        if (rng() < 0.55) {
-          ctx.fillStyle = rng() < 0.75 ? '#ffd27a' : '#9fd8ff';
-          ctx.globalAlpha = 0.55 + rng() * 0.45;
+        if (rng() < 0.5) {
+          const roll = rng();
+          ctx.fillStyle = roll < 0.7 ? '#ffd27a' : roll < 0.88 ? '#9fd8ff' : '#ff9d5c';
+          ctx.globalAlpha = 0.45 + rng() * 0.55;
           ctx.fillRect(x, y, 14, 18);
         }
       }
@@ -118,6 +139,10 @@ export interface City {
   /** Solid block AABBs (player slides around them). */
   blockAabbs: { minX: number; maxX: number; minZ: number; maxZ: number }[];
   setNight(night: number): void;
+  /** Wet sheen: 0 = dry asphalt, 1 = rain-soaked (lower roughness, darker). */
+  setWet(wet: number): void;
+  /** Gentle tree sway (foliage moves with the wind, never falls). */
+  sway(elapsed: number): void;
   /** Show only the first n potholes (difficulty ramp per shift). */
   setPotholes(n: number): void;
 }
@@ -132,9 +157,10 @@ export function buildCity(seed: number, potholeCount: number): City {
   const blockAabbs: City['blockAabbs'] = [];
 
   // --- ground ---
+  const groundMat = new THREE.MeshStandardMaterial({ map: groundTexture(), roughness: 0.85, metalness: 0.05 });
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(WORLD_BOUND * 2 + 48, WORLD_BOUND * 2 + 48),
-    new THREE.MeshStandardMaterial({ map: groundTexture(), roughness: 0.85, metalness: 0.05 }),
+    groundMat,
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(0, 0, 12);
@@ -153,7 +179,7 @@ export function buildCity(seed: number, potholeCount: number): City {
       const w = 10 + rng() * 3;
       const d = 10 + rng() * 3;
       const h = 5 + rng() * rng() * 16;
-      placements.push({ x: cx, z: cz, w, d, h, tex: Math.floor(rng() * 3) });
+      placements.push({ x: cx, z: cz, w, d, h, tex: Math.floor(rng() * 5) });
       blockAabbs.push({
         minX: cx - w / 2 - BLOCK_INSET,
         maxX: cx + w / 2 + BLOCK_INSET,
@@ -162,11 +188,14 @@ export function buildCity(seed: number, potholeCount: number): City {
       });
     }
   }
-  const texVariants = [buildingTexture(rng), buildingTexture(rng), buildingTexture(rng)];
+  const texVariants = [
+    buildingTexture(rng), buildingTexture(rng), buildingTexture(rng),
+    buildingTexture(rng), buildingTexture(rng),
+  ];
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
   boxGeo.translate(0, 0.5, 0);
   const dummy = new THREE.Object3D();
-  for (let v = 0; v < 3; v++) {
+  for (let v = 0; v < 5; v++) {
     const list = placements.filter((p) => p.tex === v);
     const mat = new THREE.MeshStandardMaterial({ map: texVariants[v], roughness: 0.9, metalness: 0.02 });
     const inst = new THREE.InstancedMesh(boxGeo, mat, list.length);
@@ -182,6 +211,70 @@ export function buildCity(seed: number, potholeCount: number): City {
     group.add(inst);
   }
 
+  // --- lane centre lines: unlit instanced strips so they stay readable at night ---
+  const stripDay = new THREE.Color('#d9b45e');
+  const stripNight = new THREE.Color('#f5cd68');
+  const stripMat = new THREE.MeshBasicMaterial({ color: stripDay.clone() });
+  const strips = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), stripMat, ROAD_COORDS.length * 2);
+  ROAD_COORDS.forEach((rc, i) => {
+    dummy.position.set(0, 0.015, rc);
+    dummy.scale.set(176, 0.32, 1);
+    dummy.rotation.set(-Math.PI / 2, 0, 0);
+    dummy.updateMatrix();
+    strips.setMatrixAt(i * 2, dummy.matrix);
+    dummy.position.set(rc, 0.018, 0);
+    dummy.scale.set(176, 0.32, 1);
+    dummy.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
+    dummy.updateMatrix();
+    strips.setMatrixAt(i * 2 + 1, dummy.matrix);
+  });
+  group.add(strips);
+
+  // --- rooftop water tanks on some roofs (one instanced draw call) ---
+  const tankSpots = placements.filter(() => rng() < 0.45);
+  const tanks = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: '#2e2822', roughness: 0.9 }),
+    tankSpots.length,
+  );
+  tankSpots.forEach((p, k) => {
+    dummy.position.set(p.x + (rng() - 0.5) * p.w * 0.4, p.h + 0.55, p.z + (rng() - 0.5) * p.d * 0.4);
+    dummy.scale.set(1.1, 1.1, 1.1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    tanks.setMatrixAt(k, dummy.matrix);
+  });
+  group.add(tanks);
+
+  // --- street-level shopfronts on two low buildings (awning + neon sign) ---
+  const shopDefs = [
+    { text: 'TOKO KELONTONG', fg: '#ff9f43', awning: '#d94f35' },
+    { text: 'WARTEG 24', fg: '#7bd389', awning: '#2f7d5b' },
+  ];
+  const shopCandidates = placements.filter((p) => p.h < 11).slice(0, 2);
+  for (const [i, p] of shopCandidates.entries()) {
+    const shop = new THREE.Group();
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(3.6, 2.2, 0.5),
+      new THREE.MeshStandardMaterial({ color: '#4a3a2c', roughness: 0.9 }),
+    );
+    base.position.y = 1.1;
+    const awning = new THREE.Mesh(
+      new THREE.BoxGeometry(4.0, 0.14, 1.5),
+      new THREE.MeshStandardMaterial({ color: shopDefs[i].awning, roughness: 0.8 }),
+    );
+    awning.position.set(0, 2.55, 0.45);
+    awning.rotation.x = 0.18;
+    const signTex = neonSignTexture(shopDefs[i].text, shopDefs[i].fg, '#140f0a');
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+    neonMaterials.push(signMat);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.1), signMat);
+    sign.position.set(0, 3.2, 0.3);
+    shop.add(base, awning, sign);
+    shop.position.set(p.x, 0, p.z + p.d / 2 + 0.25);
+    group.add(shop);
+  }
+
   // --- central park plaza (block 3,3): trees + pond, no buildings ---
   const treeMat = new THREE.MeshStandardMaterial({ color: '#2e5d33', roughness: 0.9 });
   const trunkMat = new THREE.MeshStandardMaterial({ color: '#4a3220', roughness: 0.95 });
@@ -189,9 +282,11 @@ export function buildCity(seed: number, potholeCount: number): City {
   const crownGeo = new THREE.ConeGeometry(2.2, 4.5, 8);
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, 9);
   const crowns = new THREE.InstancedMesh(crownGeo, treeMat, 9);
+  const treeSpots: { x: number; z: number }[] = [];
   for (let i = 0; i < 9; i++) {
     const tx = -12 + (i % 3) * 12 + (rng() - 0.5) * 4;
     const tz = -12 + Math.floor(i / 3) * 12 + (rng() - 0.5) * 4;
+    treeSpots.push({ x: tx, z: tz });
     dummy.position.set(tx, 1.1, tz);
     dummy.scale.set(1, 1, 1);
     dummy.rotation.set(0, 0, 0);
@@ -294,6 +389,21 @@ export function buildCity(seed: number, potholeCount: number): City {
   });
   group.add(poles, arms, heads);
 
+  // --- warm light pools on the road under each lamp (one instanced draw call) ---
+  const poolMat = new THREE.MeshBasicMaterial({
+    color: '#ffca6a', transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  const pools = new THREE.InstancedMesh(new THREE.CircleGeometry(2.1, 14), poolMat, lampPositions.length);
+  lampPositions.forEach((lp, i) => {
+    dummy.position.set(lp.x - 1.5, 0.02, lp.z);
+    dummy.scale.set(1, 1, 1);
+    dummy.rotation.set(-Math.PI / 2, 0, 0);
+    dummy.updateMatrix();
+    pools.setMatrixAt(i, dummy.matrix);
+  });
+  group.add(pools);
+
   // --- potholes: dark patches on roads ---
   const potholeMat = new THREE.MeshStandardMaterial({ color: '#0d0c0b', roughness: 0.35, metalness: 0.25 });
   const potholeMeshes: THREE.Mesh[] = [];
@@ -322,7 +432,28 @@ export function buildCity(seed: number, potholeCount: number): City {
 
   function setNight(night: number): void {
     for (const m of lampHeads) m.emissiveIntensity = 0.15 + night * 2.4;
-    for (const m of neonMaterials) m.color.setScalar(0.55 + night * 0.45);
+    // push neon past 1.0 at night so it clears the bloom threshold and glows
+    for (const m of neonMaterials) m.color.setScalar(0.6 + night * 0.8);
+    stripMat.color.copy(stripDay).lerp(stripNight, night);
+    poolMat.opacity = night * 0.14;
+  }
+
+  function setWet(wet: number): void {
+    const w = THREE.MathUtils.clamp(wet, 0, 1);
+    groundMat.roughness = 0.85 - w * 0.45;
+    groundMat.metalness = 0.05 + w * 0.12;
+    groundMat.color.setScalar(1 - w * 0.12);
+  }
+
+  function sway(elapsed: number): void {
+    for (let i = 0; i < treeSpots.length; i++) {
+      dummy.position.set(treeSpots[i].x, 4.2, treeSpots[i].z);
+      dummy.scale.set(1, 1, 1);
+      dummy.rotation.set(0, 0, Math.sin(elapsed * 0.8 + i * 1.7) * 0.03);
+      dummy.updateMatrix();
+      crowns.setMatrixAt(i, dummy.matrix);
+    }
+    crowns.instanceMatrix.needsUpdate = true;
   }
 
   function setPotholes(n: number): void {
@@ -331,5 +462,5 @@ export function buildCity(seed: number, potholeCount: number): City {
     });
   }
 
-  return { group, spawnPoints, potholes, lampHeads, neonMaterials, blockAabbs, setNight, setPotholes };
+  return { group, spawnPoints, potholes, lampHeads, neonMaterials, blockAabbs, setNight, setWet, sway, setPotholes };
 }

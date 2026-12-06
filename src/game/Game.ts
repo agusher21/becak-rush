@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { InputController } from '../core/InputController';
 import { Loop } from '../core/Loop';
+import { PostFX } from '../core/PostFX';
 import { createRenderer, resizeRenderer } from '../core/Renderer';
 import { Becak } from '../entities/Becak';
 import { PassengerMarker } from '../entities/Passenger';
@@ -26,6 +27,7 @@ import {
   type Upgrades,
 } from './scoring';
 import { AudioSystem } from '../systems/AudioSystem';
+import { BurstPool } from '../systems/BurstPool';
 import { DebugTools, type DebugTuning } from '../systems/DebugTools';
 import { Hud } from '../systems/Hud';
 import { Rain } from '../systems/Rain';
@@ -52,6 +54,8 @@ function wrapAngle(a: number): number {
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly postFx: PostFX | null;
+  private readonly bursts = new BurstPool();
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 400);
   private readonly input: InputController;
@@ -127,6 +131,15 @@ export class Game {
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = createRenderer(canvas);
+    // PostFX renders through the composer (several internal passes), so the
+    // per-render auto-reset would leave diagnostics showing only the last
+    // fullscreen quad — reset manually once per frame in render() instead.
+    // ?nobloom (like ?noaa / ?noshadow) renders direct for weak machines / A-B.
+    this.renderer.info.autoReset = false;
+    this.postFx = new URLSearchParams(window.location.search).has('nobloom')
+      ? null
+      : new PostFX(this.renderer, this.scene, this.camera);
+    this.scene.add(this.bursts.points);
     if (new URLSearchParams(window.location.search).has('noshadow')) {
       this.renderer.shadowMap.enabled = false;
     }
@@ -140,6 +153,7 @@ export class Game {
     this.debugTools = new DebugTools(this.tuning, () => {
       this.renderer.toneMappingExposure = this.tuning.exposure;
       resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
+      this.postFx?.setSize(this.canvas.clientWidth, this.canvas.clientHeight);
     });
 
     this.city = buildCity(20261206, 20);
@@ -188,6 +202,9 @@ export class Game {
     this.camera.position.set(0, 6, 62);
     this.camera.lookAt(0, 1, 40);
     resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
+    // The composer was built on the canvas's default 300x150 buffer; size it
+    // to the real canvas now (updateOnce only resizes on *change*).
+    this.postFx?.setSize(this.canvas.clientWidth, this.canvas.clientHeight);
     this.wireButtons();
     this.installTestHooks();
     this.hud.showOverlay('menu');
@@ -211,6 +228,8 @@ export class Game {
     this.becak.dispose();
     this.pickupMarker.dispose();
     this.destMarker.dispose();
+    this.bursts.dispose();
+    this.postFx?.dispose();
     this.renderer.dispose();
     window.__THREE_GAME_DIAGNOSTICS__ = undefined;
     window.__THREE_GAME_TEST_HOOKS__ = undefined;
@@ -233,6 +252,7 @@ export class Game {
     this.carrying = false;
     this.becak.reset(0, 48, Math.PI);
     this.becak.setCarrying(false);
+    this.becak.setBrake(false);
     this.traffic.reset(100 + shift * 17);
     this.traffic.spawn(this.cfg.trafficCount);
     this.city.setPotholes(this.cfg.potholes);
@@ -398,7 +418,9 @@ export class Game {
   private updateOnce(delta: number, elapsed: number): void {
     this.frame += 1;
     this.elapsed = elapsed;
-    resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
+    if (resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr)) {
+      this.postFx?.setSize(this.canvas.clientWidth, this.canvas.clientHeight);
+    }
 
     const pressed = this.input.consumeJustPressed();
     if (pressed.has('Enter')) {
@@ -418,7 +440,9 @@ export class Game {
     const duskT = this.phase === 'menu' ? 0.12 : duskProgress(this.shiftElapsed, this.cfg.timeLimit);
     this.applyDusk(duskT);
     this.traffic.update(delta, duskT);
+    this.city.sway(elapsed);
     this.rain.update(delta, this.becak.group.position.x, this.becak.group.position.z);
+    this.bursts.update(delta);
     this.pickupMarker.update(delta, elapsed);
     this.destMarker.update(delta, elapsed);
     this.updateCrashParticles(delta);
@@ -464,6 +488,7 @@ export class Game {
 
     const rain = rainIntensity(this.shiftElapsed, this.cfg);
     this.rain.setIntensity(rain);
+    this.city.setWet(rain);
 
     // --- controls (autopilot overrides) ---
     let throttle = 0;
@@ -560,6 +585,7 @@ export class Game {
     // boost meter
     if (boosting) this.boost = Math.max(0, this.boost - delta * 0.45);
     else this.boost = Math.min(1, this.boost + delta * 0.14);
+    this.becak.setBrake(brake);
 
     // world bounds
     const p = this.becak.group.position;
@@ -621,6 +647,7 @@ export class Game {
         this.combo += 1;
         this.bestCombo = Math.max(this.bestCombo, this.combo);
         this.audio.nearMiss();
+        this.bursts.spawn(v.group.position.x, 1.0, v.group.position.z, { color: '#ffd166', count: 20, speed: 5, life: 0.5 });
         this.hud.floatText(`NEAR MISS +COMBO x${this.combo}`, 'combo');
       } else if (d > 9) {
         v.passed = false;
@@ -637,6 +664,7 @@ export class Game {
         this.becak.setCarrying(true);
         this.becak.setPassengerColor(PASSENGER_TYPES[this.currentKind].color);
         this.audio.pickup(1);
+        this.bursts.spawn(p.x, 1.4, p.z, { color: '#7bd389', count: 28, speed: 4, up: 5, life: 0.8 });
         this.hud.floatText('PICKED UP!', 'info');
         this.spawnDestination();
       } else if (this.shiftElapsed - this.passengerSpawnAt > PASSENGER_TYPES[this.currentKind].patience) {
@@ -658,6 +686,7 @@ export class Game {
         this.becak.setCarrying(false);
         this.destMarker.hide();
         this.audio.deliver();
+        this.bursts.spawn(p.x, 1.4, p.z, { color: '#ffd166', count: 28, speed: 4.5, up: 5.5, life: 0.9 });
         this.hud.floatText(`+Rp ${fare.toLocaleString('id-ID')} · +${coins} 🪙`, 'fare');
         if (this.deliveries >= this.cfg.quota) {
           this.endShift(true);
@@ -782,6 +811,10 @@ export class Game {
     (this.sunDisc.material as THREE.MeshBasicMaterial).color.setHSL(0.08 + t * 0.04, 0.9, 0.65 - t * 0.25);
     this.city.setNight(t);
     this.becak.setNight(t);
+    // standing rules: night lights shimmer, fog drifts (subtle, no new objects)
+    const shimmer = 1 + 0.05 * Math.sin(this.elapsed * 7);
+    for (const m of this.city.lampHeads) m.emissiveIntensity *= shimmer;
+    (this.scene.fog as THREE.Fog).far = 190 + Math.sin(this.elapsed * 0.12) * 5;
   }
 
   private spawnCrashBurst(x: number, z: number): void {
@@ -814,7 +847,12 @@ export class Game {
   }
 
   private render(): void {
-    this.renderer.render(this.scene, this.camera);
+    // info.autoReset is off (see constructor): reset once per frame so the
+    // diagnostics count the scene + bloom passes of this frame, not just the
+    // last fullscreen quad.
+    this.renderer.info.reset();
+    if (this.postFx) this.postFx.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   // ------------------------------------------------------------------ hooks

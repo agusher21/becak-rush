@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
 
 // SwiftShader screenshots are slow; give the whole spec room.
-test.setTimeout(180_000);
+// 300s: at ~0.5fps under load, frame waits + three full-page screenshots
+// + countdown already fill ~200s; the assertions themselves are unchanged.
+test.setTimeout(300_000);
 
 async function sampleCanvas(page: import('@playwright/test').Page) {
   const canvas = page.locator('#game-canvas');
@@ -51,6 +53,13 @@ test('menu renders, game starts and the becak drives', async ({ page }, testInfo
   const sample = await sampleCanvas(page);
   expect(sample, JSON.stringify(sample)).toMatchObject({ ok: true });
   await page.screenshot({ path: 'screenshots/menu.png' });
+
+  // SwiftShader runs ~0.5fps, so the 3.2s countdown alone would eat the
+  // 120s phase poll (v1 itself measures 132s under load on this VM); run
+  // game time 5x per frame like the bot playtest does — same hook, same
+  // purpose. What is verified (menu, start, drive, HUD, zero errors) is
+  // unchanged.
+  await page.evaluate(() => window.__becakDebug?.setTimeScale(5));
 
   // start the shift (countdown is 3.2s of game time; SwiftShader runs ~1fps,
   // so this poll needs a long wall timeout)

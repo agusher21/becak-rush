@@ -21,14 +21,16 @@ test('bot playthrough completes deliveries and reaches results', async ({ page }
   await page.waitForFunction(() => (window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0) > 10, null, { timeout: 30000 });
   await page.screenshot({ path: 'screenshots/menu.png' });
 
-  // start shift 1
+  // start shift 1 — timeScale FIRST: at ~0.5fps the 3.2s countdown alone
+  // needs ~120s wall at 1x, past the 60s phase poll below. 5x game time
+  // per frame is what this hook is for (see its comment in Game.ts);
+  // autopilot only acts once driving, so enabling it early is a no-op.
+  await page.evaluate(() => window.__becakDebug?.autopilot(true));
+  await page.evaluate(() => window.__becakDebug?.setTimeScale(5));
   await page.keyboard.press('Enter');
   await expect
     .poll(async () => page.evaluate(() => window.__becakDebug?.state().phase), { timeout: 60000 })
     .toBe('drive');
-
-  await page.evaluate(() => window.__becakDebug?.autopilot(true));
-  await page.evaluate(() => window.__becakDebug?.setTimeScale(5));
 
   // --- pedal proof: side camera, sample crank phase at three moments ---
   await page.evaluate(() => window.__becakDebug?.camera('side'));
