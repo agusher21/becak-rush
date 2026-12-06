@@ -3,29 +3,82 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#111312" />
+    <meta name="theme-color" content="#1a1030" />
+    <meta name="description" content="Becak Rush — Race the dusk streets of Jakarta in your trusty becak. Pick up passengers, weave through traffic, chain near-misses for combos, and deliver everyone on time before the night rush ends." />
     <link rel="icon" href="data:," />
-    <title>Three.js Vite Game</title>
+    <title>Becak Rush — Jakarta Dusk Racer</title>
   </head>
   <body>
     <main id="app">
       <canvas id="game-canvas" aria-label="Playable Three.js game canvas"></canvas>
-      <section id="hud" aria-live="polite">
-        <div class="hud-metric">
-          <span>Relays</span>
-          <strong><span id="score-value">0</span>/<span id="target-value">8</span></strong>
+
+      <section id="hud" class="hidden" aria-live="polite">
+        <div class="hud-left">
+          <div class="hud-metric"><span>Speed</span><strong><span id="speed-value">0</span> km/h</strong></div>
+          <div class="hud-metric"><span>Shift timer</span><strong id="timer-value">03:30</strong></div>
+          <div class="hud-metric"><span>Fare</span><strong id="fare-value">Rp 0</strong></div>
+          <div class="hud-metric"><span>Score</span><strong id="score-value">0</strong></div>
+          <div class="hud-metric"><span>Coins</span><strong id="coins-value">0</strong></div>
+          <div class="hud-metric combo"><span>Combo</span><strong id="combo-value">—</strong></div>
         </div>
-        <div class="hud-metric">
-          <span>Time</span>
-          <strong id="timer-value">00:00</strong>
+        <div class="hud-right">
+          <div class="hud-metric"><span id="shift-value">Shift 1</span><strong id="damage-value">♥♥♥</strong></div>
+          <div class="hud-metric boost"><span>Boost</span><div class="boost-bar"><div id="boost-fill"></div></div></div>
+          <canvas id="minimap" width="150" height="150" aria-label="Minimap"></canvas>
         </div>
-        <div id="status-line">Collect relays</div>
+        <div id="target-panel">
+          <div id="target-arrow" aria-hidden="true">▲</div>
+          <div>
+            <div id="target-label">Find a passenger</div>
+            <div id="target-distance"></div>
+          </div>
+        </div>
+        <div id="status-line">Find a passenger</div>
       </section>
+
+      <div id="float-layer" aria-hidden="true"></div>
+      <div id="countdown" class="hidden" aria-hidden="true">3</div>
+
+      <div id="menu-overlay" class="overlay">
+        <div class="overlay-card">
+          <p class="kicker">OpenGame Game Jam #1 · Racing &amp; Sports</p>
+          <h1>BECAK<br />RUSH</h1>
+          <p class="tagline">Race the dusk streets of Jakarta in your trusty becak. Pick up passengers, weave through traffic, chain near-misses for combos, and deliver everyone on time before the night rush ends.</p>
+          <button id="btn-start" type="button">▶ START SHIFT 1</button>
+          <p class="controls">WASD / Arrows — drive &nbsp;·&nbsp; Space — boost &nbsp;·&nbsp; P — pause &nbsp;·&nbsp; R — restart &nbsp;·&nbsp; Enter — start</p>
+          <p class="goal">Deliver <strong>6 passengers</strong> in <strong>3:30</strong> to finish the shift. 3 crashes ends your run.</p>
+        </div>
+      </div>
+
+      <div id="results-overlay" class="overlay hidden">
+        <div class="overlay-card">
+          <div id="results-body"></div>
+        </div>
+      </div>
+
+      <div id="upgrade-overlay" class="overlay hidden">
+        <div class="overlay-card wide">
+          <div id="upgrade-body"></div>
+        </div>
+      </div>
+
+      <div id="pause-overlay" class="overlay hidden">
+        <div class="overlay-card">
+          <h2>PAUSED</h2>
+          <p class="results-sub">The night rush waits. Press P to keep driving.</p>
+          <div class="results-actions">
+            <button id="btn-resume" type="button">RESUME</button>
+            <button id="btn-restart" type="button">RESTART SHIFT</button>
+            <button id="btn-menu" type="button">MAIN MENU</button>
+          </div>
+        </div>
+      </div>
+
       <div id="touch-controls" aria-hidden="true">
         <div id="touch-stick">
           <div id="touch-knob"></div>
         </div>
-        <button id="dash-button" type="button">Dash</button>
+        <button id="dash-button" type="button">BOOST</button>
       </div>
     </main>
     <script type="module" src="/src/main.ts"></script>

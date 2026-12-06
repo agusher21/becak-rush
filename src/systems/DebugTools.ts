@@ -1,7 +1,9 @@
 import GUI from 'lil-gui';
-import type { PlayerTuning } from '../entities/Player';
 
-export type DebugTuning = PlayerTuning & {
+export type DebugTuning = {
+  speed: number;
+  dashMultiplier: number;
+  acceleration: number;
   cameraLag: number;
   exposure: number;
   maxDpr: number;
@@ -15,7 +17,7 @@ export class DebugTools {
     if (!enabled) return;
 
     this.gui = new GUI({ title: 'Game tuning' });
-    this.gui.add(tuning, 'speed', 2, 14, 0.1);
+    this.gui.add(tuning, 'speed', 2, 20, 0.1);
     this.gui.add(tuning, 'dashMultiplier', 1, 3, 0.05);
     this.gui.add(tuning, 'acceleration', 4, 22, 0.1);
     this.gui.add(tuning, 'cameraLag', 0.02, 0.8, 0.01);

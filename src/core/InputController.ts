@@ -21,9 +21,14 @@ export class InputController {
   };
 
   private dashDown = false;
+  private readonly justPressed = new Set<string>();
 
   private readonly onKeyDown = (event: KeyboardEvent) => {
+    if (!this.keys.has(event.code)) this.justPressed.add(event.code);
     this.keys.add(event.code);
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
+      event.preventDefault();
+    }
     if (event.code === 'Space' || event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
       this.dashDown = true;
     }
@@ -108,6 +113,17 @@ export class InputController {
 
   isDashHeld(): boolean {
     return this.dashDown;
+  }
+
+  isKeyDown(code: string): boolean {
+    return this.keys.has(code);
+  }
+
+  /** Codes pressed since the last consume; clears the set. */
+  consumeJustPressed(): Set<string> {
+    const pressed = new Set(this.justPressed);
+    this.justPressed.clear();
+    return pressed;
   }
 
   dispose(): void {

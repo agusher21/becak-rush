@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 
 export function createRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
+  const params = new URLSearchParams(window.location.search);
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: !params.has('noaa'),
     alpha: false,
     powerPreference: 'high-performance',
   });

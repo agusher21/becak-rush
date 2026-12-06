@@ -1,0 +1,28 @@
+// Verify the win -> results -> upgrade -> buy -> shift 2 loop via test hooks.
+import { chromium } from '@playwright/test';
+const browser = await chromium.launch({ channel: 'chromium' });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+const errors = [];
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('pageerror', (e) => errors.push(e.message));
+await page.goto('http://127.0.0.1:5188/', { waitUntil: 'load' });
+await page.waitForFunction(() => (window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0) > 5, null, { timeout: 60000 });
+await page.keyboard.press('Enter');
+await page.waitForFunction(() => window.__becakDebug?.state().phase === 'drive', null, { timeout: 60000 });
+await page.evaluate(() => window.__becakDebug?.addCoins(200));
+await page.evaluate(() => window.__THREE_GAME_TEST_HOOKS__?.setState('complete'));
+await page.waitForFunction(() => window.__becakDebug?.state().phase === 'results', null, { timeout: 30000 });
+console.log('results coins:', (await page.evaluate(() => window.__becakDebug?.state())).coins);
+await page.locator('#btn-upgrade').click();
+await page.waitForFunction(() => window.__becakDebug?.state().phase === 'upgrade', null, { timeout: 10000 });
+await page.screenshot({ path: 'screenshots/upgrade.png' });
+const before = await page.evaluate(() => window.__becakDebug?.state().coins);
+await page.locator('[data-upgrade="engine"]').click();
+const after = await page.evaluate(() => window.__becakDebug?.state().coins);
+console.log('engine buy: coins', before, '->', after, '(expect 200 -> 160)');
+await page.locator('#btn-next-shift').click();
+await page.waitForFunction(() => window.__becakDebug?.state().phase === 'drive', null, { timeout: 60000 });
+const s = await page.evaluate(() => window.__becakDebug?.state());
+console.log('shift 2 started:', s.shift === 2, 'quota:', s.quota, 'traffic:', s.traffic, 'coins:', s.coins);
+console.log('errors:', errors);
+await browser.close();

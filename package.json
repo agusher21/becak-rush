@@ -9,11 +9,13 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "playwright test",
     "verify:visual": "playwright test tests/visual.spec.ts",
-    "inspect:canvas": "node scripts/inspect-threejs-canvas.mjs"
+    "inspect:canvas": "node scripts/inspect-threejs-canvas.mjs",
+    "test:unit": "node tests/unit.test.ts"
   },
   "dependencies": {
     "lil-gui": "^0.21.0",
-    "three": "^0.184.0"
+    "three": "^0.184.0",
+    "tone": "^15.1.22"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

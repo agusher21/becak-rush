@@ -38,7 +38,39 @@ interface ThreeGameTestHooks {
   hideDebugUi(hidden: boolean): void | Promise<void>;
 }
 
+interface BecakDebug {
+  state(): {
+    phase: string;
+    shift: number;
+    score: number;
+    shiftScore: number;
+    coins: number;
+    combo: number;
+    bestCombo: number;
+    deliveries: number;
+    quota: number;
+    timeLeft: number;
+    damage: number;
+    speed: number;
+    carrying: boolean;
+    pedalPhase: number;
+    target: { x: number; z: number; color: string; label: string } | null;
+    player: { x: number; z: number; heading: number };
+    traffic: number;
+    rain: number;
+  };
+  start(): void;
+  autopilot(on: boolean): void;
+  setTimeLeft(s: number): void;
+  setTimeScale(n: number): void;
+  camera(mode: 'chase' | 'side'): void;
+  addCoins(n: number): void;
+  teleportToTarget(): void;
+  seed(n: number): void;
+}
+
 interface Window {
   __THREE_GAME_DIAGNOSTICS__?: ThreeGameDiagnostics;
   __THREE_GAME_TEST_HOOKS__?: ThreeGameTestHooks;
+  __becakDebug?: BecakDebug;
 }
