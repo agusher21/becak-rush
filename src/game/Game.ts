@@ -554,7 +554,11 @@ export class Game {
       }
     } else {
       const move = this.input.readMovement(new THREE.Vector2());
-      steerInput = move.x;
+      // Keyboard right is +x, but the chase camera sits behind the becak
+      // looking along forward = (sin h, cos h), so screen-right is
+      // DECREASING heading — flip the sign. The autopilot already steers
+      // in heading space (desired = atan2(dx, dz)), so it needs no flip.
+      steerInput = -move.x;
       throttle = Math.max(0, -move.y);
       brake = move.y > 0.1;
       boosting = this.input.isDashHeld() && this.boost > 0;
@@ -696,8 +700,8 @@ export class Game {
       }
     }
 
-    // audio engine
-    this.audio.setEngine(Math.abs(this.becak.speed) / boostTopSpeed(this.upgrades), boosting);
+    // audio: pedal/chain sound, ticks synced to the driver's crank
+    this.audio.setEngine(Math.abs(this.becak.speed) / boostTopSpeed(this.upgrades), boosting, this.becak.pedalPhase);
 
     // camera + HUD
     this.becak.update(delta, elapsed);
