@@ -117,6 +117,8 @@ export class Game {
 
   private rng = createSeededRandom(20261206);
   private autopilot = false;
+  private autoWaypoints: { x: number; z: number }[] = [];
+  private autoTargetKey = '';
   private menuOrbit = 0;
   private cameraMode: 'chase' | 'side' = 'chase';
   /** Test-only game-time multiplier (default 1). Lets headless SwiftShader
@@ -471,8 +473,42 @@ export class Game {
     if (this.autopilot) {
       const tgt = this.target;
       if (tgt) {
-        const dx = tgt.x - this.becak.group.position.x;
-        const dz = tgt.z - this.becak.group.position.z;
+        // Road-aware routing: passengers wait at intersection corners, so
+        // route Manhattan-style along the grid instead of straight-lining
+        // through buildings like the first autopilot did.
+        const key = `${tgt.x},${tgt.z}`;
+        if (key !== this.autoTargetKey) {
+          this.autoTargetKey = key;
+          const nearestRoad = (v: number) =>
+            ROAD_COORDS.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+          const p = this.becak.group.position;
+          const rx = nearestRoad(p.x);
+          const rz = nearestRoad(p.z);
+          const txr = nearestRoad(tgt.x);
+          const tzr = nearestRoad(tgt.z);
+          const wps = [
+            { x: rx, z: rz },
+            { x: txr, z: rz },
+            { x: txr, z: tzr },
+            { x: tgt.x, z: tgt.z },
+          ];
+          this.autoWaypoints = wps.filter(
+            (w, i) => i === 0 || Math.hypot(w.x - wps[i - 1].x, w.z - wps[i - 1].z) > 2,
+          );
+        }
+        let dest: { x: number; z: number } = tgt;
+        while (this.autoWaypoints.length > 0) {
+          const wp = this.autoWaypoints[0];
+          if (Math.hypot(wp.x - this.becak.group.position.x, wp.z - this.becak.group.position.z) < 4) {
+            this.autoWaypoints.shift();
+          } else {
+            dest = wp;
+            break;
+          }
+        }
+        if (this.autoWaypoints.length === 0) dest = tgt;
+        const dx = dest.x - this.becak.group.position.x;
+        const dz = dest.z - this.becak.group.position.z;
         const desired = Math.atan2(dx, dz);
         const diff = wrapAngle(desired - this.becak.heading);
         steerInput = THREE.MathUtils.clamp(diff * 1.6, -1, 1);
