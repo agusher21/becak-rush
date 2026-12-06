@@ -41,14 +41,23 @@ test('storm round: heavy rain, lightning, denser traffic, no errors', async ({ p
     .poll(async () => page.evaluate(() => window.__becakDebug?.state().rain ?? 0), { timeout: 60000 })
     .toBeGreaterThan(0.5);
 
-  // lightning fires on demand and decays — a light pulse, not a strobe
-  await page.evaluate(() => window.__becakDebug?.forceLightning());
+  // lightning fires on demand and decays — a light pulse, not a strobe.
+  // The flash is a 250ms wall-clock pulse, so the trigger and the sample
+  // must happen in ONE evaluate: a second CDP round-trip on slow hardware
+  // can land after the pulse expired even though the flash fired.
+  const flash = await page.evaluate(() => {
+    window.__becakDebug?.forceLightning();
+    return window.__becakDebug?.state().lightning ?? 0;
+  });
+  expect(flash).toBeGreaterThan(0);
   const struck = await page.evaluate(() => window.__becakDebug?.state());
   expect(struck?.lightningStrikes).toBeGreaterThanOrEqual(1);
-  expect(struck?.lightning ?? 0).toBeGreaterThan(0);
-  await page.waitForTimeout(3000);
-  const faded = await page.evaluate(() => window.__becakDebug?.state());
-  expect(faded?.lightning ?? 1).toBeLessThan(0.2);
+  // Decay: poll instead of a fixed sleep — a natural strike (timer 8-25s
+  // of game time, ~2-5s real at 5x) may fire during the wait, so a single
+  // sample could catch a fresh flash. Between strikes the value sits at 0.
+  await expect
+    .poll(async () => page.evaluate(() => window.__becakDebug?.state().lightning ?? 1), { timeout: 15000 })
+    .toBeLessThan(0.2);
 
   // draw calls stay under the 300 inspector budget with the extra vehicles
   const calls = await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.renderer.calls ?? 999);
