@@ -97,19 +97,19 @@ export class Traffic {
     this.rng = createSeededRandom(seed);
   }
 
-  spawn(count: number): void {
-    for (let i = 0; i < count; i++) this.addVehicle();
+  spawn(count: number, avoid?: { x: number; z: number }): void {
+    for (let i = 0; i < count; i++) this.addVehicle(avoid);
   }
 
-  setCount(count: number): void {
-    while (this.vehicles.length < count) this.addVehicle();
+  setCount(count: number, avoid?: { x: number; z: number }): void {
+    while (this.vehicles.length < count) this.addVehicle(avoid);
     while (this.vehicles.length > count) {
       const v = this.vehicles.pop();
       if (v) this.group.remove(v.group);
     }
   }
 
-  private addVehicle(): void {
+  private addVehicle(avoid?: { x: number; z: number }): void {
     const kind: VehicleKind = this.rng() < 0.3 ? 'bajaj' : 'car';
     const { group, brakeMat } = kind === 'car'
       ? makeCar(CAR_COLORS[Math.floor(this.rng() * CAR_COLORS.length)])
@@ -120,15 +120,22 @@ export class Traffic {
     const baseSpeed = kind === 'bajaj' ? 5 + this.rng() * 2 : 7 + this.rng() * 4;
     const v: Vehicle = {
       kind, group, axis, lane, dir,
-      offset: -WORLD_BOUND + this.rng() * WORLD_BOUND * 2,
+      offset: 0,
       speed: baseSpeed, baseSpeed,
       braking: false, brakeTimer: 0,
       radius: kind === 'car' ? 2.2 : 1.5,
       brakeLightMat: brakeMat, passed: false,
     };
+    // Spawn safety: never land on top of the player — re-roll the
+    // along-road offset if the spot falls within ~12m of `avoid`.
+    for (let tries = 0; tries < 6; tries++) {
+      v.offset = -WORLD_BOUND + this.rng() * WORLD_BOUND * 2;
+      this.place(v);
+      if (!avoid) break;
+      if (Math.hypot(v.group.position.x - avoid.x, v.group.position.z - avoid.z) >= 12) break;
+    }
     this.vehicles.push(v);
     this.group.add(group);
-    this.place(v);
   }
 
   private place(v: Vehicle): void {

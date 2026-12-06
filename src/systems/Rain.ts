@@ -3,14 +3,14 @@ import * as THREE from 'three';
 /** Fixed-pool rain: one THREE.Points, draw-range scales with intensity. */
 export class Rain {
   readonly group = new THREE.Group();
-  private readonly poolSize = 1400;
+  private readonly poolSize = 2200;
   private readonly positions: Float32Array;
   private readonly speeds: Float32Array;
   private readonly geometry: THREE.BufferGeometry;
   private intensity = 0;
   private readonly area = { w: 90, h: 30, d: 90 };
   /** Road splashes: fixed pool, one point per droplet impact. */
-  private readonly splashSize = 220;
+  private readonly splashSize = 360;
   private readonly splashPos: Float32Array;
   private readonly splashVel: Float32Array;
   private readonly splashLife: Float32Array;
@@ -85,7 +85,7 @@ export class Rain {
       let y = this.positions[i * 3 + 1] - this.speeds[i] * fall;
       if (y < 0) {
         // droplet hits the road: recycle to the top, and sometimes leave a splash
-        if (this.intensity > 0.2 && Math.random() < 0.3) this.spawnSplash(this.positions[i * 3], this.positions[i * 3 + 2]);
+        if (this.intensity > 0.2 && Math.random() < 0.45) this.spawnSplash(this.positions[i * 3], this.positions[i * 3 + 2]);
         y = this.area.h;
         this.positions[i * 3] = centerX + (Math.random() - 0.5) * this.area.w;
         this.positions[i * 3 + 2] = centerZ + (Math.random() - 0.5) * this.area.d;
@@ -98,7 +98,7 @@ export class Rain {
   }
 
   private spawnSplash(x: number, z: number): void {
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < 3; k++) {
       const i = this.splashNext;
       this.splashNext = (this.splashNext + 1) % this.splashSize;
       const a = Math.random() * Math.PI * 2;

@@ -99,6 +99,18 @@ test('formatTime pads minutes and seconds', () => {
   assert.equal(formatTime(-5), '00:00');
 });
 
+test('storm round: heavier rain and denser traffic', () => {
+  const s1 = shiftConfig(1);
+  assert.equal(s1.trafficCount, 16, 'shift 1: 11 -> 16 vehicles (+45%)');
+  assert.equal(s1.rainPeak, 0.8, 'shift 1 rain peak 0.5 -> 0.8');
+  assert.ok(rainIntensity(209, s1) > 0.5, 'late-shift rain is clearly heavy');
+  const s2 = shiftConfig(2);
+  assert.ok(s2.trafficCount > s1.trafficCount);
+  assert.ok(s2.rainPeak > s1.rainPeak);
+  assert.ok(s1.rainPeak <= 1.0 && s2.rainPeak <= 1.0, 'rain peak capped at 1.0');
+  assert.ok(shiftConfig(9).trafficCount <= 36, 'traffic cap raised to 36');
+});
+
 test('dusk and rain ramp across the shift', () => {
   const cfg = shiftConfig(1);
   assert.equal(duskProgress(0, 150), 0);

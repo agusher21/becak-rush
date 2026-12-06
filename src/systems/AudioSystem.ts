@@ -26,6 +26,17 @@ export class AudioSystem {
   private coin: Tone.Synth | null = null;
   private thud: Tone.NoiseSynth | null = null;
   private bell: Tone.Synth | null = null;
+  // Storm round: thunder rumble, passing whoosh, wind bed. All procedural
+  // Tone.js, all guarded like the rest — audio never throws.
+  private thunderSynth: Tone.NoiseSynth | null = null;
+  private thunderFilter: Tone.Filter | null = null;
+  private whooshNoise: Tone.Noise | null = null;
+  private whooshFilter: Tone.Filter | null = null;
+  private whooshGain: Tone.Gain | null = null;
+  private windNoise: Tone.Noise | null = null;
+  private windFilter: Tone.Filter | null = null;
+  private windGain: Tone.Gain | null = null;
+  private windLfo: Tone.LFO | null = null;
 
   constructor() {
     const unlock = () => {
@@ -66,6 +77,35 @@ export class AudioSystem {
       this.thud.volume.value = -6;
       this.bell = new Tone.Synth({ oscillator: { type: 'triangle' }, envelope: { attack: 0.001, decay: 0.5, sustain: 0, release: 0.3 } }).toDestination();
       this.bell.volume.value = -16;
+      // Thunder: brown noise through a low lowpass, long decay — a distant rumble.
+      this.thunderSynth = new Tone.NoiseSynth({ noise: { type: 'brown' }, envelope: { attack: 0.02, decay: 2.8, sustain: 0 } });
+      this.thunderSynth.volume.value = -8;
+      this.thunderFilter = new Tone.Filter(140, 'lowpass');
+      this.thunderSynth.connect(this.thunderFilter);
+      this.thunderFilter.toDestination();
+      // Passing whoosh: looped pink noise through a bandpass, gain at 0
+      // until a vehicle sweeps past.
+      this.whooshNoise = new Tone.Noise('pink').start();
+      this.whooshNoise.volume.value = -18;
+      this.whooshFilter = new Tone.Filter(500, 'bandpass');
+      this.whooshFilter.Q.value = 1.2;
+      this.whooshGain = new Tone.Gain(0);
+      this.whooshNoise.connect(this.whooshFilter);
+      this.whooshFilter.connect(this.whooshGain);
+      this.whooshGain.toDestination();
+      // Wind bed: looped pink noise through a lowpass with a slow LFO on
+      // the cutoff, so it breathes instead of hissing flat. Gain ceiling
+      // sits well below the pedal ticks and every SFX — wind is a bed,
+      // never a mask.
+      this.windNoise = new Tone.Noise('pink').start();
+      this.windNoise.volume.value = -20;
+      this.windFilter = new Tone.Filter(320, 'lowpass');
+      this.windGain = new Tone.Gain(0);
+      this.windNoise.connect(this.windFilter);
+      this.windFilter.connect(this.windGain);
+      this.windGain.toDestination();
+      this.windLfo = new Tone.LFO(0.09, 180, 700).start();
+      this.windLfo.connect(this.windFilter.frequency);
       this.ready = true;
     } catch {
       this.ready = false;
@@ -164,6 +204,47 @@ export class AudioSystem {
     } catch { /* noop */ }
   }
 
+  /**
+   * Distant thunder: a brown-noise rumble through a lowpass, fired
+   * `delaySec` after the lightning flash for distance feel.
+   */
+  thunder(delaySec = 1): void {
+    if (!this.ready || !this.thunderSynth) return;
+    try {
+      this.thunderSynth.triggerAttackRelease('2n', Tone.now() + Math.max(0, delaySec));
+    } catch { /* noop */ }
+  }
+
+  /** A vehicle sweeping past: bandpass rises then falls over ~0.6s. Subtle by design. */
+  whoosh(closingSpeed = 8): void {
+    if (!this.ready || !this.whooshGain || !this.whooshFilter) return;
+    try {
+      const now = Tone.now();
+      const peak = Math.min(0.05, 0.02 + closingSpeed * 0.002);
+      this.whooshFilter.frequency.cancelScheduledValues(now);
+      this.whooshFilter.frequency.setValueAtTime(350, now);
+      this.whooshFilter.frequency.exponentialRampToValueAtTime(1600, now + 0.25);
+      this.whooshFilter.frequency.exponentialRampToValueAtTime(350, now + 0.6);
+      this.whooshGain.gain.cancelScheduledValues(now);
+      this.whooshGain.gain.setValueAtTime(0, now);
+      this.whooshGain.gain.linearRampToValueAtTime(peak, now + 0.2);
+      this.whooshGain.gain.linearRampToValueAtTime(0, now + 0.6);
+    } catch { /* noop */ }
+  }
+
+  /**
+   * Continuous wind bed. Call every frame next to setEngine; level follows
+   * speed + rain. Ceiling 0.012 — well under the pedal ticks, pickup/deliver
+   * SFX and thunder, so it never masks them.
+   */
+  setWind(speedNorm: number, rain: number): void {
+    if (!this.ready || !this.windGain) return;
+    try {
+      const target = Math.min(0.012, 0.003 + speedNorm * 0.005 + rain * 0.006);
+      this.windGain.gain.rampTo(target, 0.5);
+    } catch { /* noop */ }
+  }
+
   dispose(): void {
     try {
       this.whirNoise?.stop().dispose();
@@ -175,6 +256,15 @@ export class AudioSystem {
       this.coin?.dispose();
       this.thud?.dispose();
       this.bell?.dispose();
+      this.thunderSynth?.dispose();
+      this.thunderFilter?.dispose();
+      this.whooshNoise?.stop().dispose();
+      this.whooshFilter?.dispose();
+      this.whooshGain?.dispose();
+      this.windNoise?.stop().dispose();
+      this.windFilter?.dispose();
+      this.windGain?.dispose();
+      this.windLfo?.stop().dispose();
     } catch { /* noop */ }
   }
 }

@@ -57,7 +57,10 @@ interface BecakDebug {
     target: { x: number; z: number; color: string; label: string } | null;
     player: { x: number; z: number; heading: number };
     traffic: number;
+    nearestTraffic: number;
     rain: number;
+    lightning: number;
+    lightningStrikes: number;
   };
   start(): void;
   autopilot(on: boolean): void;
@@ -67,6 +70,7 @@ interface BecakDebug {
   addCoins(n: number): void;
   teleportToTarget(): void;
   seed(n: number): void;
+  forceLightning(): { strikes: number };
 }
 
 interface Window {

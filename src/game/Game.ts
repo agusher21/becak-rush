@@ -109,6 +109,15 @@ export class Game {
   private potholeCooldown = 0;
   private shake = 0;
   private shiftWon = false;
+  // storm round: lightning flash (wall-clock 250ms window, so the test-only
+  // timeScale game-time accelerator can never squash it to one frame),
+  // game-time countdown to the next strike, and the passing-whoosh tracker
+  private lightningFlash = 0;
+  private lightningFlashUntil = 0;
+  private lightningTimer = 12;
+  private lightningStrikes = 0;
+  private lastNearestD = Infinity;
+  private lastWhooshAt = -10;
 
   // passenger flow
   private readonly pickupMarker = new PassengerMarker();
@@ -159,7 +168,7 @@ export class Game {
     this.city = buildCity(20261206, 20);
     this.scene.add(this.city.group);
     this.traffic = new Traffic(7);
-    this.traffic.spawn(this.cfg.trafficCount);
+    this.traffic.spawn(this.cfg.trafficCount, { x: 0, z: 48 });
     this.scene.add(this.traffic.group);
     this.scene.add(this.becak.group);
     this.scene.add(this.pickupMarker.group, this.destMarker.group);
@@ -254,7 +263,7 @@ export class Game {
     this.becak.setCarrying(false);
     this.becak.setBrake(false);
     this.traffic.reset(100 + shift * 17);
-    this.traffic.spawn(this.cfg.trafficCount);
+    this.traffic.spawn(this.cfg.trafficCount, { x: this.becak.group.position.x, z: this.becak.group.position.z });
     this.city.setPotholes(this.cfg.potholes);
     this.spawnPassenger();
     this.phase = 'countdown';
@@ -438,6 +447,8 @@ export class Game {
 
     // ambient world always animates
     const duskT = this.phase === 'menu' ? 0.12 : duskProgress(this.shiftElapsed, this.cfg.timeLimit);
+    // wind bed only runs while driving; outside the drive phase it fades out
+    if (this.phase !== 'drive') this.audio.setWind(0, 0);
     this.applyDusk(duskT);
     this.traffic.update(delta, duskT);
     this.city.sway(elapsed);
@@ -489,6 +500,8 @@ export class Game {
     const rain = rainIntensity(this.shiftElapsed, this.cfg);
     this.rain.setIntensity(rain);
     this.city.setWet(rain);
+    // storm: occasional lightning + thunder during rain only
+    this.updateLightning(delta, rain);
 
     // --- controls (autopilot overrides) ---
     let throttle = 0;
@@ -658,6 +671,9 @@ export class Game {
       }
     }
 
+    // passing whoosh: audio only — collision and near-miss above are untouched
+    this.updateWhoosh();
+
     // passenger pickup / delivery
     if (!this.carrying && this.pickupMarker.active) {
       const d = Math.hypot(this.pickupMarker.group.position.x - p.x, this.pickupMarker.group.position.z - p.z);
@@ -702,6 +718,8 @@ export class Game {
 
     // audio: pedal/chain sound, ticks synced to the driver's crank
     this.audio.setEngine(Math.abs(this.becak.speed) / boostTopSpeed(this.upgrades), boosting, this.becak.pedalPhase);
+    // wind bed follows speed + rain, sitting under the pedal ticks and SFX
+    this.audio.setWind(Math.abs(this.becak.speed) / boostTopSpeed(this.upgrades), rain);
 
     // camera + HUD
     this.becak.update(delta, elapsed);
@@ -713,6 +731,38 @@ export class Game {
       return;
     }
     this.publishDiagnostics();
+  }
+
+  /** Lightning: occasional flash during rain only, drive phase only. */
+  private updateLightning(dt: number, rain: number): void {
+    if (rain < 0.35) return; // rain only — no strikes on a dry dusk
+    this.lightningTimer -= dt;
+    if (this.lightningTimer <= 0) {
+      this.triggerLightning();
+      // next strike in 8–25s of game time — never constant, never a strobe
+      this.lightningTimer = 8 + this.rng() * 17;
+    }
+  }
+
+  private triggerLightning(): void {
+    this.lightningFlashUntil = performance.now() + 250;
+    this.lightningFlash = 1;
+    this.lightningStrikes += 1;
+    // thunder follows the flash after a short random delay — distance feel
+    this.audio.thunder(0.5 + this.rng() * 1.5);
+  }
+
+  /** Passing whoosh: nearest vehicle closing in fast. Audio only. */
+  private updateWhoosh(): void {
+    const p = this.becak.group.position;
+    const near = this.traffic.nearest(p.x, p.z);
+    const d = near ? near.d : Infinity;
+    const closing = this.lastNearestD - d; // > 0 while the nearest vehicle approaches
+    this.lastNearestD = d;
+    if (!near || d > 7 || closing <= 0) return;
+    if (this.elapsed - this.lastWhooshAt < 1) return; // ~1s cooldown, never spams
+    this.lastWhooshAt = this.elapsed;
+    this.audio.whoosh(near.v.speed + Math.abs(this.becak.speed));
   }
 
   private updateHud(rain: number, night: number): void {
@@ -807,8 +857,13 @@ export class Game {
     (this.scene.background as THREE.Color).copy(sky);
     (this.scene.fog as THREE.Fog).color.copy(fog);
     this.sun.color.copy(a.sun.clone().lerp(b.sun, f));
-    this.sun.intensity = THREE.MathUtils.lerp(a.sunI, b.sunI, f);
-    this.hemi.intensity = THREE.MathUtils.lerp(a.hemiI, b.hemiI, f);
+    // lightning flash is a wall-clock 250ms pulse, derived here every frame
+    // (not decayed per game sub-step) so it reads the same in real play
+    // and under the timeScale test accelerator — and fades in every phase,
+    // so a strike mid-shift never freezes the sky bright on the results screen
+    this.lightningFlash = THREE.MathUtils.clamp((this.lightningFlashUntil - performance.now()) / 250, 0, 1);
+    this.sun.intensity = THREE.MathUtils.lerp(a.sunI, b.sunI, f) + this.lightningFlash * 2.8;
+    this.hemi.intensity = THREE.MathUtils.lerp(a.hemiI, b.hemiI, f) + this.lightningFlash * 0.8;
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(a.exposure, b.exposure, f);
     // sun sinks as night falls
     this.sunDisc.position.y = 38 - t * 34;
@@ -916,9 +971,16 @@ export class Game {
         target: this.target,
         player: { x: this.becak.group.position.x, z: this.becak.group.position.z, heading: this.becak.heading },
         traffic: this.traffic.vehicles.length,
+        nearestTraffic: this.traffic.nearest(this.becak.group.position.x, this.becak.group.position.z)?.d ?? -1,
         rain: this.rain.getIntensity(),
+        lightning: this.lightningFlash,
+        lightningStrikes: this.lightningStrikes,
       }),
       start: () => this.startShift(1),
+      forceLightning: () => {
+        this.triggerLightning();
+        return { strikes: this.lightningStrikes };
+      },
       autopilot: (on: boolean) => {
         this.autopilot = on;
       },

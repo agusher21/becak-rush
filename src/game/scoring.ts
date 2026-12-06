@@ -43,9 +43,9 @@ export function shiftConfig(shift: number): ShiftConfig {
     shift,
     quota: 5 + shift, // shift 1 -> 6 deliveries
     timeLimit: 210,
-    trafficCount: Math.min(8 + shift * 3, 26),
+    trafficCount: Math.min(12 + shift * 4, 36),
     rainStart: Math.max(0.15, 0.55 - shift * 0.08),
-    rainPeak: Math.min(0.35 + shift * 0.15, 0.9),
+    rainPeak: Math.min(0.65 + shift * 0.15, 1.0),
     potholes: Math.min(10 + shift * 2, 20),
   };
 }

@@ -440,9 +440,9 @@ export function buildCity(seed: number, potholeCount: number): City {
 
   function setWet(wet: number): void {
     const w = THREE.MathUtils.clamp(wet, 0, 1);
-    groundMat.roughness = 0.85 - w * 0.45;
-    groundMat.metalness = 0.05 + w * 0.12;
-    groundMat.color.setScalar(1 - w * 0.12);
+    groundMat.roughness = 0.85 - w * 0.6;
+    groundMat.metalness = 0.05 + w * 0.25;
+    groundMat.color.setScalar(1 - w * 0.2);
   }
 
   function sway(elapsed: number): void {
